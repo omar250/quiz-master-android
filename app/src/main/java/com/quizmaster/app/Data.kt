@@ -24,15 +24,20 @@ class QuestionBank(context: Context) {
 
     private fun load(context: Context): Map<Int, List<Question>> {
         val result = HashMap<Int, MutableList<Question>>()
-        context.assets.open("questions.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
-            for (raw in lines) {
-                val line = raw.trim()
-                if (line.isEmpty() || line.startsWith("#")) continue
-                val parts = line.split("|").map { it.trim() }
-                val level = parts.firstOrNull()?.toIntOrNull()
-                if (parts.size != 5 || level == null) continue
-                val list = result.getOrPut(level) { mutableListOf() }
-                list.add(buildQuestion(level, list.size, parts))
+        val files = context.assets.list("").orEmpty()
+            .filter { it.startsWith("questions") && it.endsWith(".txt") }
+            .sorted()
+        for (file in files) {
+            context.assets.open(file).bufferedReader(Charsets.UTF_8).useLines { lines ->
+                for (raw in lines) {
+                    val line = raw.trim()
+                    if (line.isEmpty() || line.startsWith("#")) continue
+                    val parts = line.split("|").map { it.trim() }
+                    val level = parts.firstOrNull()?.toIntOrNull()
+                    if (parts.size != 5 || level == null) continue
+                    val list = result.getOrPut(level) { mutableListOf() }
+                    list.add(buildQuestion(level, list.size, parts))
+                }
             }
         }
         return result
