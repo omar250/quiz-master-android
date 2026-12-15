@@ -1,0 +1,66 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check questions
+        shell: bash
+        run: python3 tools/check_questions.py 2>&1 | tee build.log
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK
+        shell: bash
+        run: gradle assembleDebug --no-daemon --console=plain 2>&1 | tee -a build.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuizMaster-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: "Build ${{ github.run_number }}"
+          files: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Report build errors
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let log = '';
+            try {
+              log = fs.readFileSync('build.log', 'utf8');
+            } catch (e) {
+              log = 'no build log';
+            }
+            const pattern = /^e: |error:|What went wrong|Execution failed|Could not|FAILED/;
+            const keep = log.split('\n').filter(line => pattern.test(line)).slice(0, 80);
+            const text = keep.length ? keep.join('\n') : log.slice(-4000);
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: 'Build failed #' + context.runNumber,
+              body: '```\n' + text.slice(0, 60000) + '\n```',
+            });
