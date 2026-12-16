@@ -2,7 +2,7 @@ package com.quizmaster.app
 
 import android.content.Context
 
-const val QUIZ_LEVELS = 92
+const val QUIZ_LEVELS = 70
 const val QUESTIONS_PER_LEVEL = 20
 const val COLORING_LEVELS = 50
 const val ANSWER_SECONDS = 10
