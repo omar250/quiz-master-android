@@ -121,15 +121,18 @@ fun MultiScreen(s: Services, onExit: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    "١) اقرن الهواتف ببعضها من إعدادات البلوتوث (مرة واحدة).\n" +
-                        "٢) واحد ينشئ الغرفة والبقية ينضمون إليها (حتى ٤ لاعبين).",
+                    "الخطوات:\n" +
+                        "١) فعّل البلوتوث في كل الهواتف.\n" +
+                        "٢) اقرن الهواتف ببعضها من إعدادات البلوتوث (مرة واحدة فقط).\n" +
+                        "٣) واحد يضغط «إنشاء غرفة» والبقية يضغطون «الانضمام» ويختارون اسم هاتفه.\n" +
+                        "٤) المضيف يضغط «بدء اللعبة» (من ٢ إلى ٤ لاعبين).",
                     fontSize = 15.sp,
                 )
                 OutlinedButton(
                     onClick = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("فتح إعدادات البلوتوث")
+                    Text("فتح إعدادات البلوتوث للاقتران")
                 }
                 if (notice.isNotEmpty()) {
                     Text(notice, color = Color(0xFFE53935), fontSize = 15.sp)
@@ -155,7 +158,7 @@ fun MultiScreen(s: Services, onExit: () -> Unit) {
                     }
                     Text("اختر هاتف المضيف من الأجهزة المقترنة:", fontSize = 16.sp)
                     if (paired.isEmpty()) {
-                        Text("لا توجد أجهزة مقترنة بعد", fontSize = 15.sp, color = Color.Gray)
+                        Text("لا توجد أجهزة مقترنة بعد، اقرن الهواتف أولاً من إعدادات البلوتوث", fontSize = 15.sp, color = Color.Gray)
                     }
                     paired.forEach { device ->
                         OutlinedButton(
@@ -186,7 +189,7 @@ private fun DuelScreen(session: DuelSession, savedName: String, onLeave: () -> U
         MpPhase.Connecting -> CenterNote("⏳ جارٍ الاتصال بالمضيف...")
         MpPhase.Lobby -> DuelLobby(session, onLeave)
         MpPhase.Question, MpPhase.Reveal -> DuelQuestion(session)
-        MpPhase.Finished -> DuelFinished(state, savedName, onLeave)
+        MpPhase.Finished -> DuelFinished(session, savedName, onLeave)
         MpPhase.Error -> Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -212,13 +215,28 @@ private fun DuelLobby(session: DuelSession, onLeave: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("🎮 غرفة اللعب", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        if (host == null) {
+            Text("✅ متصل بالمضيف", fontSize = 16.sp, color = Color(0xFF43A047))
+        }
         Text("اللاعبون (${state.players.size}/4)", fontSize = 18.sp)
-        state.players.forEach { Text("👤 $it", fontSize = 22.sp) }
+        state.players.forEach { player ->
+            Text(
+                if (player == state.myName) "👤 $player (أنت)" else "👤 $player",
+                fontSize = 22.sp,
+                fontWeight = if (player == state.myName) FontWeight.Bold else FontWeight.Normal,
+            )
+        }
         Spacer(Modifier.height(16.dp))
         if (host != null) {
-            Text("اطلب من أصدقائك الانضمام ثم اضغط بدء", fontSize = 15.sp, textAlign = TextAlign.Center)
+            Text(
+                "اطلب من أصدقائك الانضمام، وعند اكتمالهم اضغط بدء. لا يمكن الانضمام بعد بدء اللعبة.",
+                fontSize = 15.sp,
+                textAlign = TextAlign.Center,
+            )
             if (state.players.size >= 2) {
                 MenuButton("بدء اللعبة", Color(0xFF43A047)) { host.startGame() }
+            } else {
+                Text("⏳ بانتظار لاعب واحد على الأقل...", fontSize = 15.sp, color = Color.Gray)
             }
         } else {
             Text("⏳ بانتظار المضيف ليبدأ اللعبة...", fontSize = 16.sp)
@@ -242,11 +260,19 @@ private fun DuelQuestion(session: DuelSession) {
         }
     }
 
+    val status = when {
+        state.phase == MpPhase.Reveal && state.picked == null -> "⏱️ انتهى الوقت"
+        state.phase == MpPhase.Reveal && state.picked == state.correct -> "✅ إجابة صحيحة"
+        state.phase == MpPhase.Reveal -> "❌ إجابة خاطئة"
+        state.picked != null -> "✅ تم إرسال إجابتك، بانتظار الآخرين..."
+        else -> ""
+    }
+
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f)) {
             QuestionView(
                 header = "السؤال ${state.qIndex + 1}/${state.total}",
-                status = "",
+                status = status,
                 bigEmoji = null,
                 text = question.text,
                 options = question.options,
@@ -284,7 +310,9 @@ private fun Scoreboard(scores: List<Pair<String, Int>>, myName: String) {
 }
 
 @Composable
-private fun DuelFinished(state: MpState, savedName: String, onLeave: () -> Unit) {
+private fun DuelFinished(session: DuelSession, savedName: String, onLeave: () -> Unit) {
+    val state = session.state
+    val host = session as? HostSession
     val ranking = state.scores.sortedByDescending { it.second }
     val medals = listOf("🥇", "🥈", "🥉", "4️⃣")
     val topScore = ranking.firstOrNull()?.second
@@ -308,6 +336,11 @@ private fun DuelFinished(state: MpState, savedName: String, onLeave: () -> Unit)
                 fontWeight = if (mine) FontWeight.Bold else FontWeight.Normal,
             )
         }
-        MenuButton("رجوع", Color(0xFF8E24AA), onLeave)
+        if (host != null) {
+            MenuButton("لعب مرة أخرى", Color(0xFF43A047)) { host.rematch() }
+        } else {
+            Text("⏳ انتظر المضيف لبدء جولة جديدة، أو اخرج", fontSize = 15.sp, color = Color.Gray)
+        }
+        MenuButton("خروج", Color(0xFF8E24AA), onLeave)
     }
 }
