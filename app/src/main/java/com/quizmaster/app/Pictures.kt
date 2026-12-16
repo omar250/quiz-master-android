@@ -1,5 +1,8 @@
 package com.quizmaster.app
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,12 +18,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.io.File
 import kotlinx.coroutines.delay
 
-data class PicItem(val emoji: String, val name: String)
+class PicItem(val emoji: String, val name: String, val photo: ImageBitmap? = null)
 
 private const val PICTURE_LIST = """
 🐶 كلب
@@ -101,18 +109,46 @@ val PICTURES: List<PicItem> = PICTURE_LIST.lines()
     .map { PicItem(it.substringBefore(' '), it.substringAfter(' ')) }
     .distinctBy { it.name }
 
+private val PHOTO_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
+private const val MAX_PHOTOS = 40
+private const val MAX_PHOTO_SIDE = 1000
+
+private fun photosFolder(context: Context): File = File(context.getExternalFilesDir(null), "pictures")
+
+private fun decodeScaled(file: File): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    var sample = 1
+    while (bounds.outWidth / sample > MAX_PHOTO_SIDE || bounds.outHeight / sample > MAX_PHOTO_SIDE) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeFile(file.absolutePath, options)
+}
+
+private fun loadPhotos(context: Context): List<PicItem> {
+    val files = photosFolder(context).listFiles { file ->
+        file.isFile && file.extension.lowercase() in PHOTO_EXTENSIONS
+    } ?: return emptyList()
+    return files.sortedBy { it.name }.take(MAX_PHOTOS).mapNotNull { file ->
+        val bitmap = decodeScaled(file) ?: return@mapNotNull null
+        PicItem("", file.nameWithoutExtension.trim(), bitmap.asImageBitmap())
+    }
+}
+
 private class PictureQuestion(val item: PicItem, val options: List<String>, val answer: Int)
 
-private fun newRound(): List<PictureQuestion> =
-    PICTURES.shuffled().take(DUEL_QUESTIONS).map { item ->
-        val wrong = PICTURES.filter { it.name != item.name }.shuffled().take(2).map { it.name }
+private fun newRound(pool: List<PicItem>): List<PictureQuestion> =
+    pool.shuffled().take(DUEL_QUESTIONS).map { item ->
+        val wrong = pool.filter { it.name != item.name }.shuffled().take(2).map { it.name }
         val options = (wrong + item.name).shuffled()
         PictureQuestion(item, options, options.indexOf(item.name))
     }
 
 @Composable
 fun PicturesScreen(s: Services, onExit: () -> Unit) {
-    var round by remember { mutableStateOf(newRound()) }
+    val context = LocalContext.current
+    val photos = remember { loadPhotos(context) }
+    val pool = remember { (photos + PICTURES).distinctBy { it.name } }
+    var round by remember { mutableStateOf(newRound(pool)) }
     var index by remember { mutableIntStateOf(0) }
     var score by remember { mutableIntStateOf(0) }
     var picked by remember { mutableStateOf<Int?>(null) }
@@ -142,8 +178,17 @@ fun PicturesScreen(s: Services, onExit: () -> Unit) {
             Text("🖼️ انتهت الجولة", fontSize = 30.sp, fontWeight = FontWeight.Bold)
             Text("نتيجتك: $score / ${round.size}", fontSize = 26.sp)
             Text("أفضل نتيجة: ${s.progress.picturesBest()}", fontSize = 18.sp, color = Color.DarkGray)
+            Text(
+                "صورك الخاصة في اللعبة: ${photos.size}\n" +
+                    "لإضافة صور حقيقية ضعها في المجلد:\n" +
+                    "${photosFolder(context).absolutePath}\n" +
+                    "واجعل اسم الملف هو اسم الصورة، مثل: قطة.jpg",
+                fontSize = 13.sp,
+                color = Color.Gray,
+                textAlign = TextAlign.Center,
+            )
             MenuButton("جولة جديدة", Color(0xFF43A047)) {
-                round = newRound()
+                round = newRound(pool)
                 index = 0
                 score = 0
                 picked = null
@@ -172,6 +217,7 @@ fun PicturesScreen(s: Services, onExit: () -> Unit) {
                     s.sounds.ooh()
                 }
             },
+            image = question.item.photo,
         )
     }
 }
