@@ -94,20 +94,18 @@ class Link(private val socket: BluetoothSocket, private val io: ExecutorService)
                 }
             }
         } catch (_: RejectedExecutionException) {
-            return
+            close()
         }
     }
 
     fun listen(onLine: (String) -> Unit, onClosed: () -> Unit) {
         thread(isDaemon = true) {
-            try {
+            runCatching {
                 val reader = BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
                 while (true) {
                     val line = reader.readLine() ?: break
                     ui { onLine(line) }
                 }
-            } catch (_: IOException) {
-                close()
             }
             close()
             ui { onClosed() }
@@ -116,11 +114,7 @@ class Link(private val socket: BluetoothSocket, private val io: ExecutorService)
 
     fun close() {
         open = false
-        try {
-            socket.close()
-        } catch (_: IOException) {
-            return
-        }
+        runCatching { socket.close() }
     }
 }
 
@@ -169,15 +163,21 @@ class HostSession(
         if (started || state.phase != MpPhase.Lobby || peers.none { it.name.isNotEmpty() }) return
         started = true
         accepting = false
-        try {
-            server?.close()
-        } catch (_: IOException) {
-            started = true
-        }
+        runCatching { server?.close() }
         peers.filter { it.name.isEmpty() }.forEach { drop(it) }
         ids = questions.indices.shuffled().take(minOf(DUEL_QUESTIONS, questions.size))
         broadcast("START|" + ids.joinToString(","))
         scope.launch { runGame() }
+    }
+
+    fun rematch() {
+        if (state.phase != MpPhase.Finished) return
+        started = false
+        state.picked = null
+        state.correct = null
+        state.question = null
+        state.phase = MpPhase.Lobby
+        refreshLobby()
     }
 
     override fun answer(choice: Int) {
@@ -190,11 +190,7 @@ class HostSession(
         closed = true
         accepting = false
         scope.cancel()
-        try {
-            server?.close()
-        } catch (_: IOException) {
-            started = true
-        }
+        runCatching { server?.close() }
         peers.toList().forEach { it.link.close() }
         io.shutdown()
     }
@@ -218,11 +214,7 @@ class HostSession(
 
     private fun accept(socket: BluetoothSocket) {
         if (closed || started || peers.size >= MAX_PEERS) {
-            try {
-                socket.close()
-            } catch (_: IOException) {
-                return
-            }
+            runCatching { socket.close() }
             return
         }
         val peer = Peer(Link(socket, io))
@@ -382,11 +374,18 @@ class ClientSession(
                 state.myName = parts.getOrElse(1) { state.myName }
                 state.phase = MpPhase.Lobby
             }
-            "PLAYERS" -> state.players = parts.getOrElse(1) { "" }.split(",").filter { it.isNotEmpty() }
+            "PLAYERS" -> {
+                state.players = parts.getOrElse(1) { "" }.split(",").filter { it.isNotEmpty() }
+                if (state.phase == MpPhase.Finished) state.phase = MpPhase.Lobby
+            }
             "START" -> {
                 ids = parts.getOrElse(1) { "" }.split(",").mapNotNull { it.toIntOrNull() }
                     .filter { it in questions.indices }
                 state.total = ids.size
+                currentQuestion = -1
+                answeredQuestion = -1
+                state.picked = null
+                state.correct = null
             }
             "Q" -> {
                 val k = parts.getOrNull(1)?.toIntOrNull() ?: return
