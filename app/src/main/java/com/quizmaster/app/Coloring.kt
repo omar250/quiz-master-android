@@ -34,16 +34,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.atan2
-import kotlin.math.hypot
 import kotlin.math.min
 
 private val PALETTE = listOf(
@@ -51,26 +49,14 @@ private val PALETTE = listOf(
     0xFF1E88E5, 0xFF8E24AA, 0xFFEC407A, 0xFF6D4C41, 0xFF212121,
 ).map { Color(it) }
 
-private fun ringsFor(level: Int) = 2 + (level - 1) / 10
-
-private fun sectorsFor(level: Int) = 4 + 2 * ((level - 1) % 10)
-
-private fun regionAt(dx: Float, dy: Float, radius: Float, rings: Int, sectors: Int): Int? {
-    val distance = hypot(dx, dy)
-    if (distance > radius) return null
-    val ring = min(rings - 1, (distance / radius * rings).toInt())
-    val degrees = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat() + 90f
-    val normalized = ((degrees % 360f) + 360f) % 360f
-    val sector = min(sectors - 1, (normalized / (360f / sectors)).toInt())
-    return ring * sectors + sector
-}
+private fun drawingFor(level: Int): Drawing = DRAWINGS[(level - 1) % DRAWINGS.size]
 
 @Composable
 fun ColoringLevelsScreen(s: Services, onBack: () -> Unit, onPlay: (Int) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         ScreenTitle("لوّن الرسم", onBack)
         LazyVerticalGrid(
-            columns = GridCells.Fixed(5),
+            columns = GridCells.Fixed(4),
             contentPadding = PaddingValues(12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -78,19 +64,26 @@ fun ColoringLevelsScreen(s: Services, onBack: () -> Unit, onPlay: (Int) -> Unit)
             items(COLORING_LEVELS) { i ->
                 val level = i + 1
                 val done = s.progress.coloringDone(level)
-                Box(
+                Column(
                     modifier = Modifier
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(14.dp))
                         .background(if (done) Color(0xFF43A047) else Color(0xFF00897B))
                         .clickable { onPlay(level) },
-                    contentAlignment = Alignment.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
                         if (done) "✓ $level" else "$level",
                         color = Color.White,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        drawingFor(level).name,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -100,14 +93,16 @@ fun ColoringLevelsScreen(s: Services, onBack: () -> Unit, onPlay: (Int) -> Unit)
 
 @Composable
 fun ColoringScreen(s: Services, level: Int, onExit: () -> Unit) {
-    val rings = ringsFor(level)
-    val sectors = sectorsFor(level)
-    val total = rings * sectors
+    val drawing = drawingFor(level)
+    val total = drawing.pieces.size
+    val needed = (total * 9 + 9) / 10
     val fills = remember(level) { mutableStateMapOf<Int, Color>() }
     var selected by remember { mutableStateOf(PALETTE[0]) }
+    var finished by remember(level) { mutableStateOf(s.progress.coloringDone(level)) }
 
     LaunchedEffect(fills.size) {
-        if (fills.size == total) {
+        if (!finished && fills.size >= needed) {
+            finished = true
             s.progress.setColoringDone(level)
             s.sounds.bravo()
         }
@@ -117,9 +112,9 @@ fun ColoringScreen(s: Services, level: Int, onExit: () -> Unit) {
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ScreenTitle("لوحة $level", onExit)
+        ScreenTitle("${drawing.name}  •  لوحة $level", onExit)
         Text(
-            if (fills.size == total) "🎉 أحسنت! اكتملت اللوحة" else "تم تلوين ${fills.size} من $total",
+            if (fills.size >= needed) "🎉 أحسنت! اكتملت اللوحة" else "لوّن الأجزاء: ${fills.size} من $total",
             fontSize = 16.sp,
         )
         Canvas(
@@ -127,41 +122,29 @@ fun ColoringScreen(s: Services, level: Int, onExit: () -> Unit) {
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(16.dp)
-                .pointerInput(rings, sectors) {
+                .pointerInput(drawing) {
                     detectTapGestures { tap ->
-                        val radius = min(size.width, size.height) / 2f
-                        val id = regionAt(
-                            tap.x - size.width / 2f,
-                            tap.y - size.height / 2f,
-                            radius,
-                            rings,
-                            sectors,
-                        )
-                        if (id != null) fills[id] = selected
+                        val side = min(size.width, size.height).toFloat()
+                        val unit = side / 100f
+                        val left = (size.width - side) / 2f
+                        val top = (size.height - side) / 2f
+                        val x = (tap.x - left) / unit
+                        val y = (tap.y - top) / unit
+                        val hit = drawing.pieces.indexOfLast { it.covers(x, y) }
+                        if (hit >= 0) fills[hit] = selected
                     }
                 },
         ) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val radius = min(size.width, size.height) / 2f
-            val step = 360f / sectors
-            for (ring in 0 until rings) {
-                val outer = radius * (ring + 1) / rings
-                val inner = radius * ring / rings
-                for (sector in 0 until sectors) {
-                    val start = -90f + sector * step
-                    val path = Path().apply {
-                        if (ring == 0) {
-                            moveTo(center.x, center.y)
-                            arcTo(Rect(center, outer), start, step, false)
-                        } else {
-                            arcTo(Rect(center, outer), start, step, true)
-                            arcTo(Rect(center, inner), start + step, -step, false)
-                        }
-                        close()
-                    }
-                    drawPath(path, fills[ring * sectors + sector] ?: Color.White)
-                    drawPath(path, Color.Black, style = Stroke(width = 3f))
-                }
+            val side = min(size.width, size.height)
+            val unit = side / 100f
+            val left = (size.width - side) / 2f
+            val top = (size.height - side) / 2f
+            drawRect(Color.White, topLeft = Offset(left, top), size = Size(side, side))
+            drawRect(Color.LightGray, topLeft = Offset(left, top), size = Size(side, side), style = Stroke(width = 2f))
+            drawing.pieces.forEachIndexed { index, piece ->
+                val path = piece.toPath(left, top, unit)
+                drawPath(path, fills[index] ?: Color.White)
+                drawPath(path, Color.Black, style = Stroke(width = 3f))
             }
         }
         PALETTE.chunked(5).forEach { row ->
